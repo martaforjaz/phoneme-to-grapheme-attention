@@ -3,6 +3,7 @@ import random
 from time import perf_counter
 from functools import partial
 from os.path import join
+from pathlib import Path
 
 import numpy as np
 
@@ -41,7 +42,8 @@ def distance(str1, str2):
     return previous[-1]
 
 
-def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
+def train(data, model, lr, n_epochs, checkpoint_name, max_len=50, monitor_wer=False,
+          keep_initial=False):
     model.train()
 
     train_iter, val_iter, test_iter = data
@@ -51,9 +53,15 @@ def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
     # Set parameters to be updated.
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_IDX)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=0.5, patience=4) if monitor_wer else None
 
     val_err_rates = []
     min_err_rate = float("inf")
+    if keep_initial:
+        cer, wer = evaluate(generate_greedy_batch(model, val_iter, max_len), val_iter)
+        min_err_rate = wer if monitor_wer else cer
+        print(f"Initial validation CER: {cer:.4f}, WER: {wer:.4f}")
+        torch.save(model.state_dict(), checkpoint_name)
 
     # Training the model
     for epoch in range(n_epochs):
@@ -78,8 +86,11 @@ def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
         print("Epoch: [%d/%d], Loss: %.4f" % (epoch + 1, n_epochs, loss.detach().item()))
 
         # validation is always greedy
-        val_err_rate, _ = evaluate(generate_greedy_batch(model, val_iter, max_len), val_iter)
-        print("Validation error rate: %.4f" % (val_err_rate))
+        cer, wer = evaluate(generate_greedy_batch(model, val_iter, max_len), val_iter)
+        val_err_rate = wer if monitor_wer else cer
+        print(f"Validation CER: {cer:.4f}, Validation WER: {wer:.4f}")
+        if scheduler is not None:
+            scheduler.step(val_err_rate)
 
         if val_err_rate < min_err_rate:
             min_err_rate = val_err_rate
@@ -119,6 +130,55 @@ def generate_greedy_batch(model, data_iter, max_len):
             if finished.all():
                 break
         predictions.extend(vocabulary.tensor2string(row) for row in torch.cat(steps, dim=1).cpu())
+    return predictions
+
+
+@torch.inference_mode()
+def generate_beam_batch(model, data_iter, max_len, width, length_penalty):
+    model.eval()
+    batches = DataLoader(data_iter.dataset, batch_size=32, shuffle=False,
+                         collate_fn=partial(collate_samples, padding_idx=PAD_IDX))
+    vocabulary = data_iter.dataset.tgt_vocab
+    predictions = []
+    for src, _ in batches:
+        src = src.to(device)
+        batch = src.size(0)
+        source_lengths = (src != PAD_IDX).sum(1)
+        encoded, state = model.encoder(src, source_lengths)
+        if state[0].shape[0] == 2:
+            state = reshape_state(state)
+        encoded = encoded.repeat_interleave(width, dim=0)
+        source_lengths = source_lengths.repeat_interleave(width)
+        state = tuple(item.repeat_interleave(width, dim=1) for item in state)
+        sequences = torch.full((batch, width, 1), SOS_IDX, dtype=torch.long, device=device)
+        scores = torch.full((batch, width), -torch.inf, device=device)
+        scores[:, 0] = 0.0
+        lengths = torch.zeros_like(scores, dtype=torch.long)
+        finished = torch.zeros_like(scores, dtype=torch.bool)
+        batch_offsets = torch.arange(batch, device=device)[:, None] * width
+        for _ in range(max_len):
+            output, state = model.decoder(sequences[:, :, -1].reshape(-1, 1), state, encoded, source_lengths)
+            next_scores = model.generator(output.squeeze(1)).log_softmax(-1).reshape(batch, width, -1)
+            next_scores[:, :, PAD_IDX] = -torch.inf
+            next_scores[:, :, SOS_IDX] = -torch.inf
+            next_scores = next_scores.masked_fill(finished[:, :, None], -torch.inf)
+            next_scores[:, :, EOS_IDX] = torch.where(finished, 0.0, next_scores[:, :, EOS_IDX])
+            candidates = scores[:, :, None] + next_scores
+            candidate_lengths = lengths + (~finished).long()
+            ranking = candidates / (((5 + candidate_lengths[:, :, None]) / 6) ** length_penalty)
+            selected = ranking.flatten(1).topk(width, dim=1).indices
+            parents, tokens = selected // candidates.size(-1), selected % candidates.size(-1)
+            scores = candidates.flatten(1).gather(1, selected)
+            lengths = candidate_lengths.gather(1, parents)
+            finished = finished.gather(1, parents) | tokens.eq(EOS_IDX)
+            sequences = torch.cat((sequences.gather(1, parents[:, :, None].expand(-1, -1, sequences.size(-1))),
+                                   tokens[:, :, None]), dim=-1)
+            rows = (parents + batch_offsets).flatten()
+            state = tuple(item.index_select(1, rows) for item in state)
+            if finished.all():
+                break
+        for row in sequences[:, 0].cpu():
+            predictions.append(vocabulary.tensor2string(row))
     return predictions
 
 
@@ -336,13 +396,20 @@ def main(args):
         checkpoint_name = "model.pt"
 
     if args.mode == "train":
+        if args.init_checkpoint:
+            if Path(args.init_checkpoint).resolve() == Path(checkpoint_name).resolve():
+                raise ValueError("Use a different output path when fine-tuning a checkpoint.")
+            model.load_state_dict(torch.load(args.init_checkpoint, map_location=device, weights_only=True))
         print("Training...")
         min_val_err, val_errs = train(
             data_iters,
             model,
             args.lr,
             args.n_epochs,
-            checkpoint_name
+            checkpoint_name,
+            max_len=args.max_len,
+            monitor_wer=args.monitor_wer,
+            keep_initial=bool(args.init_checkpoint),
         )
 
         print("Best validation error rate: %.4f" % (min_val_err))
@@ -362,27 +429,33 @@ def main(args):
 
         model.load_state_dict(torch.load(checkpoint_name, map_location=device, weights_only=True))
 
-        if args.topp is None:
+        evaluation_iter = val_iter if args.eval_split == "validation" else test_iter
+        if args.beam_width > 1:
+            predictions = generate_beam_batch(model, evaluation_iter, args.max_len,
+                                              args.beam_width, args.length_penalty)
+            test_cer, test_wer = evaluate(predictions, evaluation_iter)
+        elif args.topp is None:
             started = perf_counter()
-            predictions = generate_greedy_batch(model, test_iter, args.max_len)
+            predictions = generate_greedy_batch(model, evaluation_iter, args.max_len)
             batch_seconds = perf_counter() - started
             if args.benchmark:
                 started = perf_counter()
-                reference = generate(model, test_iter, max_len=args.max_len)
+                reference = generate(model, evaluation_iter, max_len=args.max_len)
                 single_seconds = perf_counter() - started
                 if predictions != reference:
                     raise RuntimeError("Batched and single-example greedy predictions differ")
                 print(f"Identical predictions. Batched: {batch_seconds:.3f} s. "
                       f"Single-example: {single_seconds:.3f} s. "
                       f"Speedup: {single_seconds / batch_seconds:.2f}x.")
-            test_cer, test_wer = evaluate(predictions, test_iter)
+            test_cer, test_wer = evaluate(predictions, evaluation_iter)
         else:
-            test_cer, test_wer = test(model, test_iter, max_len=args.max_len, p=args.topp)
-        print("Test CER: %.4f, Test WER: %.4f" % (test_cer, test_wer))
+            test_cer, test_wer = test(model, evaluation_iter, max_len=args.max_len, p=args.topp)
+        split = args.eval_split.capitalize()
+        print(f"{split} CER: {test_cer:.4f}, {split} WER: {test_wer:.4f}")
 
         if args.topp is not None:
-            test_wer_at_k = compute_wer_at_k(model, test_iter, max_len=args.max_len, p=args.topp, k=args.k)
-            print("Test WER@{}: {:.4f}".format(args.k, test_wer_at_k))
+            test_wer_at_k = compute_wer_at_k(model, evaluation_iter, max_len=args.max_len, p=args.topp, k=args.k)
+            print(f"{split} WER@{args.k}: {test_wer_at_k:.4f}")
 
 
 if __name__ == "__main__":
@@ -401,5 +474,14 @@ if __name__ == "__main__":
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--max_len", type=int, default=50)
     parser.add_argument("--benchmark", action="store_true", help="Compare greedy batch and single-example decoding")
+    parser.add_argument("--eval-split", choices=["validation", "test"], default="test")
+    parser.add_argument("--beam-width", type=int, default=1)
+    parser.add_argument("--length-penalty", type=float, default=0.0)
+    parser.add_argument("--monitor-wer", action="store_true", help="Select the training checkpoint by validation WER.")
+    parser.add_argument("--init-checkpoint", help="Load an initial model for fine-tuning without overwriting it.")
     args = parser.parse_args()
+    if args.beam_width < 1 or args.length_penalty < 0 or args.max_len < 1:
+        parser.error("beam width and max length must be positive; length penalty must be nonnegative")
+    if args.beam_width > 1 and (args.topp is not None or args.benchmark):
+        parser.error("beam decoding is incompatible with nucleus sampling and the greedy benchmark")
     main(args)

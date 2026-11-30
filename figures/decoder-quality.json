@@ -1,0 +1,18 @@
+{
+  "checkpoint": "original attention model",
+  "test_examples": 1000,
+  "greedy": {
+    "validation_wer": 0.721,
+    "test_wer": 0.714,
+    "test_cer": 0.2076
+  },
+  "beam": {
+    "width": 4,
+    "length_penalty": 0,
+    "validation_wer": 0.709,
+    "test_wer": 0.703,
+    "test_cer": 0.2002
+  },
+  "fine_tuned_beam_validation_wer": 0.709,
+  "wider_beam_validation_wer": 0.728
+}

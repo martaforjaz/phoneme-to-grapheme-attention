@@ -25,18 +25,20 @@ class BahdanauAttention(nn.Module):
         self.v = nn.Linear(hidden_size, 1, bias=False)
 
     def forward(self, query, encoder_outputs, src_lengths):
-        # query: (batch_size, 1, hidden_size)
+        # query: (batch_size, target_length, hidden_size)
         # encoder_outputs: (batch_size, max_src_len, hidden_size)
 
         # Pontuação: v^T * tanh(W_h * encoder_outputs + W_s * query)
-        scores = self.v(torch.tanh(self.W_h(encoder_outputs) + self.W_s(query)))
+        keys = self.W_h(encoder_outputs).unsqueeze(1)
+        queries = self.W_s(query).unsqueeze(2)
+        scores = self.v(torch.tanh(keys + queries)).squeeze(-1)
 
         # Máscara para ignorar posições de padding
         mask = self.sequence_mask(src_lengths)
-        scores = scores.squeeze(-1).masked_fill(~mask, -float('inf'))
+        scores = scores.masked_fill(~mask.unsqueeze(1), -float('inf'))
 
         # Softmax nas pontuações
-        attn_weights = torch.softmax(scores, dim=1).unsqueeze(1)
+        attn_weights = torch.softmax(scores, dim=-1)
 
         # Calcular vetor de atenção
         context = torch.bmm(attn_weights, encoder_outputs)  # (batch_size, 1, hidden_size)
@@ -143,19 +145,9 @@ class Decoder(nn.Module):
         embedded = self.embedding(tgt)  # (batch_size, max_tgt_len, hidden_size)
         embedded = self.dropout(embedded)
 
-        outputs = []
-        for t in range(tgt.size(1)):
-            token_emb = embedded[:, t, :].unsqueeze(1)  # (batch_size, 1, hidden_size)
-            output, dec_state = self.lstm(token_emb, dec_state)
-
-            # Incorporar atenção, se aplicável
-            if self.attn is not None:
-                context = self.attn(output, encoder_outputs, src_lengths)
-                output = output + context
-
-            outputs.append(output)
-
-        outputs = torch.cat(outputs, dim=1)  # (batch_size, max_tgt_len, hidden_size)
+        outputs, dec_state = self.lstm(embedded, dec_state)
+        if self.attn is not None:
+            outputs = outputs + self.attn(outputs, encoder_outputs, src_lengths)
         return outputs, dec_state
 
         
