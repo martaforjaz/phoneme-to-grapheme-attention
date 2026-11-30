@@ -37,6 +37,8 @@ python interpolate_checkpoints.py path/to/attention.pt fine-tuned.pt blended.pt 
 python hw2-q3.py test --use_attn --data_dir path/to/course-tsvs --checkpoint_name blended.pt --beam-width 4
 ```
 
+In a follow-up experiment, I trained two additional branches from the original checkpoint with a 0.0002 learning rate, 0.4 dropout, and seeds 43 and 44. Two blends tied at 0.701 validation WER, compared with 0.703 for the two-checkpoint blend. I evaluated the tied blend using fewer checkpoints. Its test WER was 0.679 and its CER was 0.1949. I kept the previous 50/50 recipe in the reproduction instructions.
+
 ## Batched decoding benchmark
 
 I also batched greedy validation during training and replaced the full edit-distance matrix with two rolling rows. I checked 1,000 word pairs against the original calculation and obtained identical distances. Computing these distances took **20.3 ms** before and **6.3 ms** after on my verification machine. The submitted checkpoint still gives **0.2076 CER** and **0.7140 WER**.

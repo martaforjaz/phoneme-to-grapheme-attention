@@ -24,5 +24,68 @@
     "selected_fraction": 0.5,
     "test_wer": 0.677,
     "test_cer": 0.1939
+  },
+  "additional_checkpoint_experiment": {
+    "checkpoint_order": [
+      "original",
+      "fine_tuned",
+      "seed_43",
+      "seed_44"
+    ],
+    "validation_candidates": [
+      {
+        "weights": [
+          0.5,
+          0,
+          0.25,
+          0.25
+        ],
+        "wer": 0.704
+      },
+      {
+        "weights": [
+          0.5,
+          0.25,
+          0.125,
+          0.125
+        ],
+        "wer": 0.701
+      },
+      {
+        "weights": [
+          0.25,
+          0.25,
+          0.25,
+          0.25
+        ],
+        "wer": 0.71
+      },
+      {
+        "weights": [
+          0.5,
+          0,
+          0.5,
+          0
+        ],
+        "wer": 0.704
+      },
+      {
+        "weights": [
+          0.4,
+          0.4,
+          0.2,
+          0
+        ],
+        "wer": 0.701
+      }
+    ],
+    "evaluated_weights": [
+      0.4,
+      0.4,
+      0.2,
+      0
+    ],
+    "test_wer": 0.679,
+    "test_cer": 0.1949
   }
 }
