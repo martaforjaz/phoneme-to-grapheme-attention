@@ -1,0 +1,9 @@
+{
+  "examples": 1000,
+  "single_example_seconds": 2.3621724999975413,
+  "batch_seconds": 0.24018030002480373,
+  "speedup": 9.834996874238215,
+  "cer": 0.20756213643574828,
+  "wer": 0.714,
+  "predictions_identical": true
+}

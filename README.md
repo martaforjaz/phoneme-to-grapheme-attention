@@ -8,10 +8,23 @@ Built a character-level sequence-to-sequence model with a bidirectional LSTM enc
 
 ## Reproduce
 
-Install dependencies with `python -m pip install -r requirements.txt` and inspect options with `python hw2-q3.py --help`. The training, validation, and test pronunciation files expected by `data.py` are required separately. The original checkpoint and dataset are omitted from this project copy.
+Run this self-contained example from the repository root:
+
+```sh
+python -m pip install -r requirements.txt
+python demo_data.py
+python hw2-q3.py train --use_attn --data_dir data/demo --checkpoint_name data/demo/model.pt --hidden_size 32 --n_epochs 25
+python hw2-q3.py test --use_attn --data_dir data/demo --checkpoint_name data/demo/model.pt --hidden_size 32 --benchmark
+```
+
+The demo generates synthetic train, validation, and test splits with a fixed seed. For the original experiment, use the course's three TSV files in place of the synthetic splits and the default hidden size of 128. The [course materials](https://drive.google.com/file/d/1Ds7hPKMuorR7Ad38ww0_DYIwM9Km_cgc/view) and [WikiPron paper](https://aclanthology.org/2020.lrec-1.521/) document the coursework data source. The original checkpoint and TSVs are excluded from this repository.
 
 ## Reported results
 
 ![Coursework metrics](figures/course-results.png)
 
 The figure summarizes the original reported scores.
+
+## Batched decoding benchmark
+
+The portfolio implementation decodes 64 examples at a time, masking completed sequences and retaining the original sample order. On 1,000 test examples with the submitted attention checkpoint, it reproduced every single-example greedy prediction. A single-threaded CPU run took **2.36 s** with single-example decoding and **0.24 s** in batches, about **9.8× faster**. Greedy CER and WER were **0.2076** and **0.7140**. These scores describe the rerun with greedy decoding and are reported separately from the coursework scores above. Use `--benchmark` to repeat the comparison. [Benchmark measurements](figures/benchmark.json)

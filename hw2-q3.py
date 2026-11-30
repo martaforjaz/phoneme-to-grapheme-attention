@@ -1,5 +1,6 @@
 import argparse
 import random
+from time import perf_counter
 from functools import partial
 from os.path import join
 
@@ -79,7 +80,7 @@ def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
             loss.backward()
             optimizer.step()
 
-        print("Epoch: [%d/%d], Loss: %.4f" % (epoch + 1, n_epochs, loss))
+        print("Epoch: [%d/%d], Loss: %.4f" % (epoch + 1, n_epochs, loss.detach().item()))
 
         # validation is always greedy
         val_err_rate, _ = test(model, val_iter, max_len=max_len)
@@ -94,6 +95,36 @@ def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
         val_err_rates.append(val_err_rate)
 
     return min_err_rate, val_err_rates
+
+
+@torch.inference_mode()
+def generate_greedy_batch(model, data_iter, max_len):
+    model.eval()
+    batches = DataLoader(
+        data_iter.dataset, batch_size=64, shuffle=False,
+        collate_fn=partial(collate_samples, padding_idx=PAD_IDX),
+    )
+    vocabulary = data_iter.dataset.tgt_vocab
+    predictions = []
+    for batch in batches:
+        src = batch[0].to(device)
+        lengths = (src != PAD_IDX).sum(1)
+        enc, state = model.encoder(src, lengths)
+        if state[0].shape[0] == 2:
+            state = reshape_state(state)
+        token = torch.full((src.size(0), 1), SOS_IDX, device=device, dtype=torch.long)
+        finished = torch.zeros(src.size(0), device=device, dtype=torch.bool)
+        steps = [token]
+        for _ in range(max_len):
+            output, state = model.decoder(token, state, enc, lengths)
+            token = model.generator(output.squeeze(1)).argmax(-1, keepdim=True)
+            token = token.masked_fill(finished.unsqueeze(1), EOS_IDX)
+            steps.append(token)
+            finished |= token.squeeze(1).eq(EOS_IDX)
+            if finished.all():
+                break
+        predictions.extend(vocabulary.tensor2string(row) for row in torch.cat(steps, dim=1).cpu())
+    return predictions
 
 
 def generate(model, data_iter, max_len=50, p=None):
@@ -336,11 +367,26 @@ def main(args):
 
         model.load_state_dict(torch.load(checkpoint_name, map_location=device, weights_only=True))
 
-        test_cer, test_wer = test(model, test_iter, p=args.topp)
+        if args.topp is None:
+            started = perf_counter()
+            predictions = generate_greedy_batch(model, test_iter, args.max_len)
+            batch_seconds = perf_counter() - started
+            if args.benchmark:
+                started = perf_counter()
+                reference = generate(model, test_iter, max_len=args.max_len)
+                single_seconds = perf_counter() - started
+                if predictions != reference:
+                    raise RuntimeError("Batched and single-example greedy predictions differ")
+                print(f"Identical predictions. Batched: {batch_seconds:.3f} s. "
+                      f"Single-example: {single_seconds:.3f} s. "
+                      f"Speedup: {single_seconds / batch_seconds:.2f}x.")
+            test_cer, test_wer = evaluate(predictions, test_iter)
+        else:
+            test_cer, test_wer = test(model, test_iter, max_len=args.max_len, p=args.topp)
         print("Test CER: %.4f, Test WER: %.4f" % (test_cer, test_wer))
 
         if args.topp is not None:
-            test_wer_at_k = compute_wer_at_k(model, test_iter, p=args.topp, k=args.k)
+            test_wer_at_k = compute_wer_at_k(model, test_iter, max_len=args.max_len, p=args.topp, k=args.k)
             print("Test WER@{}: {:.4f}".format(args.k, test_wer_at_k))
 
 
@@ -359,5 +405,6 @@ if __name__ == "__main__":
     parser.add_argument("--topp", type=float, default=None)
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--max_len", type=int, default=50)
+    parser.add_argument("--benchmark", action="store_true", help="Compare greedy batch and single-example decoding")
     args = parser.parse_args()
     main(args)
