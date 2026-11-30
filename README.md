@@ -1,10 +1,10 @@
 # Attention-Based Phoneme-to-Grapheme Conversion
 
-Speech systems encounter pronunciations that fall outside their vocabulary. A sequence model can learn to propose spellings while handling input and output sequences of different lengths.
+I built this project with João Leitão for Deep Learning at Instituto Superior Técnico. Our goal was to convert phoneme sequences into spellings using an LSTM encoder and decoder with Bahdanau attention. My batched decoder was about **9.8× faster** on 1,000 CPU test examples and reproduced every single-example greedy prediction.
 
 ## Project
 
-Built a character-level sequence-to-sequence model with a bidirectional LSTM encoder and an autoregressive LSTM decoder, then evaluated Bahdanau attention and nucleus sampling. The course CV reports 0.213 test character error rate and 0.734 word error rate for the attention model. Coursework at Instituto Superior Técnico, completed with João Leitão.
+We built a character-level sequence-to-sequence model with a bidirectional LSTM encoder and an autoregressive LSTM decoder, then evaluated Bahdanau attention and nucleus sampling. We reported in the coursework 0.213 test character error rate and 0.734 word error rate for the attention model.
 
 ## Reproduce
 
@@ -29,7 +29,7 @@ The figure summarizes the original reported scores.
 
 ![CPU decoding latency with identical greedy predictions](figures/decoding-latency.svg)
 
-The portfolio implementation decodes 64 examples at a time, masking completed sequences and retaining the original sample order. On 1,000 test examples with the submitted attention checkpoint, it reproduced every single-example greedy prediction. A single-threaded CPU run took **2.36 s** with single-example decoding and **0.24 s** in batches, about **9.8× faster**. Greedy CER and WER were **0.2076** and **0.7140**. These scores describe the rerun with greedy decoding and are reported separately from the coursework scores above. Use `--benchmark` to repeat the comparison. [Benchmark measurements](figures/benchmark.json)
+My portfolio implementation decodes 64 examples at a time, masking completed sequences and retaining the original sample order. On 1,000 test examples with the submitted attention checkpoint, it reproduced every single-example greedy prediction. A single-threaded CPU run took **2.36 s** with single-example decoding and **0.24 s** in batches, about **9.8× faster**. Greedy CER and WER were **0.2076** and **0.7140**. These scores describe the rerun with greedy decoding and are reported separately from the coursework scores above. Use `--benchmark` to repeat the comparison. [Benchmark measurements](figures/benchmark.json)
 
 ## Example and metrics
 
