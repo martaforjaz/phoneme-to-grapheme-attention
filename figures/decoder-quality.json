@@ -14,5 +14,15 @@
     "test_cer": 0.2002
   },
   "fine_tuned_beam_validation_wer": 0.709,
-  "wider_beam_validation_wer": 0.728
+  "wider_beam_validation_wer": 0.728,
+  "interpolated_beam": {
+    "validation_wer_by_fine_tuned_fraction": {
+      "0.25": 0.705,
+      "0.50": 0.703,
+      "0.75": 0.704
+    },
+    "selected_fraction": 0.5,
+    "test_wer": 0.677,
+    "test_cer": 0.1939
+  }
 }

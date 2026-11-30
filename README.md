@@ -1,6 +1,6 @@
 # Attention-Based Phoneme-to-Grapheme Conversion
 
-I built this project with João Leitão for Deep Learning at Instituto Superior Técnico. Our goal was to convert phoneme sequences into spellings using an LSTM encoder and decoder with Bahdanau attention. My batched decoder was about **9.8× faster** on 1,000 CPU test examples and reproduced every single-example greedy prediction. With beam search, I reduced test word error rate from **71.4% to 70.3%** on the same checkpoint.
+I built this project with João Leitão for Deep Learning at Instituto Superior Técnico. Our goal was to convert phoneme sequences into spellings using an LSTM encoder and decoder with Bahdanau attention. My batched decoder was about **9.8× faster** on 1,000 CPU test examples and reproduced every single-example greedy prediction. With beam search and weight interpolation, I reduced test word error rate from **71.4% to 67.7%**.
 
 ## Project
 
@@ -27,12 +27,14 @@ The figure summarizes the original reported scores.
 
 ## Decoding accuracy
 
-I selected beam width 4 with no length penalty by validation word error rate, which fell from 0.721 to 0.709. Fine-tuning tied that validation WER with beam search, and a wider model scored 0.728. I kept the original checkpoint. On the course test set, beam search reduced word error rate from **0.7140 to 0.7030** and character error rate from **0.2076 to 0.2002**. [Measurements](figures/decoder-quality.json)
+I selected beam width 4 with no length penalty by validation word error rate, which fell from 0.721 to 0.709. The original and fine-tuned checkpoints tied at 0.709 validation WER. I interpolated their weights at 25%, 50%, and 75% fine-tuned weight, then selected the 50% blend by its validation WER of 0.703. On the test split with beam search, the blend reduced WER from **0.7030 to 0.6770** and CER from **0.2002 to 0.1939**. On the course test set, beam search reduced word error rate from **0.7140 to 0.7030** and character error rate from **0.2076 to 0.2002**. [Measurements](figures/decoder-quality.json)
 
-With the original attention checkpoint and course TSVs, I can reproduce the selected run with:
+With the original attention checkpoint and course TSVs, I can reproduce the interpolation and evaluation with:
 
 ```sh
-python hw2-q3.py test --use_attn --data_dir path/to/course-tsvs --checkpoint_name path/to/attention.pt --beam-width 4
+python hw2-q3.py train --use_attn --data_dir path/to/course-tsvs --init-checkpoint path/to/attention.pt --checkpoint_name fine-tuned.pt --monitor-wer --n_epochs 8 --lr 0.0004
+python interpolate_checkpoints.py path/to/attention.pt fine-tuned.pt blended.pt --fraction 0.5
+python hw2-q3.py test --use_attn --data_dir path/to/course-tsvs --checkpoint_name blended.pt --beam-width 4
 ```
 
 ## Batched decoding benchmark
@@ -47,6 +49,6 @@ My portfolio implementation decodes 64 examples at a time, masking completed seq
 
 ![Visual example and verification metrics](figures/example-and-metrics.svg)
 
-Panel A illustrates the input and target representation. Panel B compares greedy and beam decoding on the same 1,000 course test examples. Lower error rates are better. [Vector PDF](figures/example-and-metrics.pdf). Figures follow [figures4papers](https://github.com/ChenLiu-1996/figures4papers) conventions.
+Panel A illustrates the input and target representation. Panel B compares greedy and beam decoding with the original weights against beam decoding with interpolated weights, on the same 1,000 course test examples. Lower error rates are better. [Vector PDF](figures/example-and-metrics.pdf). Figures follow [figures4papers](https://github.com/ChenLiu-1996/figures4papers) conventions.
 
 The fixed [synthetic dataset](examples/) includes train, validation, and test TSVs.
