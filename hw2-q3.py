@@ -28,22 +28,17 @@ def configure_seed(seed):
 
 
 def distance(str1, str2):
-    """Simple Levenshtein implementation for evalm."""
-    m = np.zeros([len(str2) + 1, len(str1) + 1], dtype=int)
-    for x in range(1, len(str2) + 1):
-        m[x, 0] = m[x - 1, 0] + 1
-    for y in range(1, len(str1) + 1):
-        m[0, y] = m[0, y - 1] + 1
-    for x in range(1, len(str2) + 1):
-        for y in range(1, len(str1) + 1):
-            if str1[y - 1] == str2[x - 1]:
-                dg = 0
-            else:
-                dg = 1
-            m[x, y] = min(
-                m[x - 1, y] + 1, m[x, y - 1] + 1, m[x - 1, y - 1] + dg
-            )
-    return m[len(str2), len(str1)]
+    """Levenshtein distance using two rows of the dynamic program."""
+    if len(str1) < len(str2):
+        str1, str2 = str2, str1
+    previous = list(range(len(str2) + 1))
+    for row, left in enumerate(str1, 1):
+        current = [row]
+        for column, right in enumerate(str2, 1):
+            current.append(min(previous[column] + 1, current[-1] + 1,
+                               previous[column - 1] + (left != right)))
+        previous = current
+    return previous[-1]
 
 
 def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
@@ -83,7 +78,7 @@ def train(data, model, lr, n_epochs, checkpoint_name, max_len=50):
         print("Epoch: [%d/%d], Loss: %.4f" % (epoch + 1, n_epochs, loss.detach().item()))
 
         # validation is always greedy
-        val_err_rate, _ = test(model, val_iter, max_len=max_len)
+        val_err_rate, _ = evaluate(generate_greedy_batch(model, val_iter, max_len), val_iter)
         print("Validation error rate: %.4f" % (val_err_rate))
 
         if val_err_rate < min_err_rate:
